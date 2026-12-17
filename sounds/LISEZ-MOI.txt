@@ -1,0 +1,5 @@
+Mets ici ton fichier faaah.mp3 (ou .wav/.ogg/.flac) AVANT de compiler :
+il sera intégré dans l'exe et ajouté automatiquement au premier lancement
+(raccourci F9 par défaut).
+
+Sinon, pas grave : dans l'app, clique sur le bouton « Faaah » et choisis le fichier.

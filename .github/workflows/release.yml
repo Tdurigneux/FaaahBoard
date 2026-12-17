@@ -1,0 +1,43 @@
+# Quand tu pousses un tag "v1.2.3", GitHub compile l'exe sous Windows
+# et publie une Release. L'app la détecte via « Vérifier les mises à jour ».
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Injecter la version du tag
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          (Get-Content src/version.py) -replace '__version__ = ".*"', "__version__ = `"$v`"" -replace 'GITHUB_REPO = ".*"', "GITHUB_REPO = `"${{ github.repository }}`"" | Set-Content src/version.py
+          Get-Content src/version.py
+
+      - name: Installer les dépendances
+        run: python -m pip install -r requirements.txt
+
+      - name: Compiler
+        run: >
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole
+          --name FaaahBoard --paths src
+          --collect-data customtkinter --collect-binaries sounddevice --collect-all soundfile
+          --add-data "sounds;sounds" src/main.py
+
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/FaaahBoard.exe
+          generate_release_notes: true
