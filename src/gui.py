@@ -1,4 +1,4 @@
-"""Interface graphique de FaaahBoard."""
+"""Interface graphique de FaaahBoard — mise en page bento grid."""
 import os
 import threading
 import tkinter as tk
@@ -20,15 +20,32 @@ except Exception:  # pragma: no cover
 NONE_LABEL = "(aucune)"
 VB_CABLE_URL = "https://vb-audio.com/Cable/"
 
+# ---------------------------------------------------------------- palette
+BG = "#0c0e13"
+CARD = "#151922"
+CARD_2 = "#1c212c"
+BORDER = "#242a37"
+TEXT = "#eef1f7"
+MUTED = "#8a93a6"
+ACCENT = "#7c5cff"
+ACCENT_HOVER = "#6849f0"
+SUCCESS = "#3ddc84"
+DANGER = "#ff5d6c"
+WARN = "#ffb547"
+PAD_COLORS = [("#7c5cff", "#6849f0"), ("#ff6b5a", "#ea5645"), ("#19c2a0", "#12a98b"),
+              ("#ffb547", "#eb9f2f"), ("#4c8dff", "#3876ea"), ("#ff5fa8", "#ea4893")]
+RADIUS = 18
+GAP = 6
+
 
 class App(ctk.CTk):
     def __init__(self):
         super().__init__()
         ctk.set_appearance_mode("dark")
-        ctk.set_default_color_theme("blue")
         self.title(f"{APP_NAME} v{__version__}")
-        self.geometry("560x640")
-        self.minsize(480, 560)
+        self.geometry("1000x700")
+        self.minsize(880, 620)
+        self.configure(fg_color=BG)
 
         self.cfg = config.load()
         self.engine = ae.AudioEngine()
@@ -37,10 +54,27 @@ class App(ctk.CTk):
         self.engine.monitor_gain = self.cfg["monitor_gain"]
         self.engine.mic_enabled = self.cfg["mic_enabled"]
 
-        self._build_header()
-        self._build_devices()
-        self._build_volumes()
-        self._build_sounds()
+        self.f_title = ctk.CTkFont(family="Segoe UI", size=26, weight="bold")
+        self.f_label = ctk.CTkFont(family="Segoe UI", size=11, weight="bold")
+        self.f_body = ctk.CTkFont(family="Segoe UI", size=13)
+        self.f_small = ctk.CTkFont(family="Segoe UI", size=11)
+        self.f_pad = ctk.CTkFont(family="Segoe UI", size=15, weight="bold")
+        self.f_hero = ctk.CTkFont(family="Segoe UI", size=30, weight="bold")
+
+        self.grid_root = ctk.CTkFrame(self, fg_color="transparent")
+        self.grid_root.pack(fill="both", expand=True, padx=12, pady=12)
+        for c in range(4):
+            self.grid_root.grid_columnconfigure(c, weight=1, uniform="col")
+        self.grid_root.grid_rowconfigure(0, weight=0)
+        self.grid_root.grid_rowconfigure(1, weight=0)
+        self.grid_root.grid_rowconfigure(2, weight=1)
+
+        self._build_header()   # ligne 0, colonnes 0-2
+        self._build_update()   # ligne 0, colonne 3
+        self._build_mic()      # ligne 1, colonnes 0-1
+        self._build_outputs()  # ligne 1, colonnes 2-3
+        self._build_sounds()   # ligne 2, colonnes 0-2
+        self._build_mix()      # ligne 2, colonne 3
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.refresh_devices(autostart=True)
@@ -48,96 +82,192 @@ class App(ctk.CTk):
         self.after(60, self._tick_meter)
         self.after(1500, lambda: self.check_updates(silent=True))
 
-    # ================================================================ UI
+    # ================================================================ helpers UI
+    def _card(self, row, col, colspan=1, rowspan=1, title=None):
+        f = ctk.CTkFrame(self.grid_root, fg_color=CARD, corner_radius=RADIUS,
+                         border_width=1, border_color=BORDER)
+        f.grid(row=row, column=col, columnspan=colspan, rowspan=rowspan,
+               sticky="nsew", padx=GAP, pady=GAP)
+        if title:
+            ctk.CTkLabel(f, text=title.upper(), font=self.f_label, text_color=MUTED,
+                         anchor="w").pack(fill="x", padx=18, pady=(14, 6))
+        return f
+
+    def _combo(self, parent):
+        return ctk.CTkComboBox(parent, values=[], state="readonly", height=34,
+                               corner_radius=10, border_width=1, border_color=BORDER,
+                               fg_color=CARD_2, button_color=CARD_2, button_hover_color=BORDER,
+                               dropdown_fg_color=CARD_2, font=self.f_body)
+
+    def _slider(self, parent, key, to=1.0):
+        s = ctk.CTkSlider(parent, from_=0, to=to, height=16, button_color=ACCENT,
+                          button_hover_color=ACCENT_HOVER, progress_color=ACCENT,
+                          fg_color=CARD_2, command=lambda v: self._set_gain(key, v))
+        s.set(self.cfg[key])
+        return s
+
+    # ================================================================ cartes
     def _build_header(self):
-        bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.pack(fill="x", padx=14, pady=(12, 4))
-        ctk.CTkLabel(bar, text=APP_NAME, font=ctk.CTkFont(size=22, weight="bold")).pack(side="left")
-        ctk.CTkLabel(bar, text=f"v{__version__}", text_color="gray").pack(side="left", padx=8, pady=(6, 0))
-        self.update_btn = ctk.CTkButton(bar, text="Vérifier les mises à jour", width=180,
-                                        command=self.check_updates)
-        self.update_btn.pack(side="right")
+        card = self._card(0, 0, colspan=3)
+        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner.pack(fill="both", expand=True, padx=20, pady=16)
+        left = ctk.CTkFrame(inner, fg_color="transparent")
+        left.pack(side="left", fill="y")
+        ctk.CTkLabel(left, text=APP_NAME, font=self.f_title, text_color=TEXT,
+                     anchor="w").pack(anchor="w")
+        ctk.CTkLabel(left, text="Micro + sons → Discord", font=self.f_body,
+                     text_color=MUTED, anchor="w").pack(anchor="w")
+        self.discord_hint = ctk.CTkLabel(left, text="", font=self.f_small, text_color="#5b6375",
+                                         anchor="w", justify="left")
+        self.discord_hint.pack(anchor="w", pady=(10, 0))
+        self.status = ctk.CTkLabel(inner, text="  ○  Arrêté  ", font=self.f_label,
+                                   fg_color=CARD_2, corner_radius=12, text_color=MUTED, height=28)
+        self.status.pack(side="right")
 
-    def _build_devices(self):
-        box = ctk.CTkFrame(self)
-        box.pack(fill="x", padx=14, pady=6)
-        box.grid_columnconfigure(1, weight=1)
+    def _build_update(self):
+        card = self._card(0, 3, title="Version")
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=18)
+        ctk.CTkLabel(row, text=f"v{__version__}", font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
+                     text_color=TEXT).pack(side="left")
+        self.update_info = ctk.CTkLabel(row, text="", font=self.f_small, text_color=MUTED)
+        self.update_info.pack(side="right")
+        self.update_btn = ctk.CTkButton(card, text="Vérifier les mises à jour", height=32,
+                                        corner_radius=10, fg_color=CARD_2, hover_color=BORDER,
+                                        font=self.f_body, command=self.check_updates)
+        self.update_btn.pack(fill="x", padx=18, pady=(8, 16))
 
-        def row(r, label):
-            ctk.CTkLabel(box, text=label, anchor="w").grid(row=r, column=0, sticky="w", padx=10, pady=4)
-            cb = ctk.CTkComboBox(box, values=[], state="readonly")
-            cb.grid(row=r, column=1, sticky="ew", padx=10, pady=4)
-            return cb
+    def _build_mic(self):
+        card = self._card(1, 0, colspan=2, title="Micro")
+        self.mic_cb = self._combo(card)
+        self.mic_cb.pack(fill="x", padx=18)
 
-        self.mic_cb = row(0, "Micro (entrée)")
-        self.virt_cb = row(1, "Sortie virtuelle → Discord")
-        self.mon_cb = row(2, "Écoute (ton casque)")
-
-        btns = ctk.CTkFrame(box, fg_color="transparent")
-        btns.grid(row=3, column=0, columnspan=2, sticky="ew", padx=10, pady=(4, 8))
-        ctk.CTkButton(btns, text="Appliquer / Démarrer", command=self.start_audio).pack(side="left")
-        ctk.CTkButton(btns, text="↻", width=36, command=self.refresh_devices).pack(side="left", padx=6)
-        self.status = ctk.CTkLabel(btns, text="", anchor="w")
-        self.status.pack(side="left", padx=8, fill="x", expand=True)
-
-        self.cable_hint = ctk.CTkButton(
-            box, text="VB-Cable non détecté : clique ici pour l'installer (gratuit)",
-            fg_color="#8a5a00", hover_color="#a86e00",
-            command=lambda: webbrowser.open(VB_CABLE_URL))
-
-    def _build_volumes(self):
-        box = ctk.CTkFrame(self)
-        box.pack(fill="x", padx=14, pady=6)
-        box.grid_columnconfigure(1, weight=1)
-
-        def slider(r, label, key, attr):
-            ctk.CTkLabel(box, text=label, anchor="w").grid(row=r, column=0, sticky="w", padx=10, pady=4)
-            s = ctk.CTkSlider(box, from_=0, to=2 if key == "mic_gain" else 1,
-                              command=lambda v: self._set_gain(key, attr, v))
-            s.set(self.cfg[key])
-            s.grid(row=r, column=1, sticky="ew", padx=10, pady=4)
-
-        slider(0, "Volume micro", "mic_gain", "mic_gain")
-        slider(1, "Volume des sons", "sound_gain", "sound_gain")
-        slider(2, "Volume d'écoute", "monitor_gain", "monitor_gain")
-
-        self.mic_switch = ctk.CTkSwitch(box, text="Micro actif", command=self._toggle_mic)
+        meter_row = ctk.CTkFrame(card, fg_color="transparent")
+        meter_row.pack(fill="x", padx=18, pady=(14, 4))
+        self.mic_switch = ctk.CTkSwitch(meter_row, text="Actif", font=self.f_body,
+                                        progress_color=ACCENT, command=self._toggle_mic)
         if self.cfg["mic_enabled"]:
             self.mic_switch.select()
-        self.mic_switch.grid(row=3, column=0, sticky="w", padx=10, pady=(4, 8))
-        self.meter = ctk.CTkProgressBar(box)
+        self.mic_switch.pack(side="left")
+        self.meter = ctk.CTkProgressBar(meter_row, height=10, corner_radius=5,
+                                        fg_color=CARD_2, progress_color=SUCCESS)
         self.meter.set(0)
-        self.meter.grid(row=3, column=1, sticky="ew", padx=10, pady=(4, 8))
+        self.meter.pack(side="left", fill="x", expand=True, padx=(14, 0))
+
+        gain_row = ctk.CTkFrame(card, fg_color="transparent")
+        gain_row.pack(fill="x", padx=18, pady=(8, 16))
+        ctk.CTkLabel(gain_row, text="Gain", font=self.f_small, text_color=MUTED,
+                     width=50, anchor="w").pack(side="left")
+        self._slider(gain_row, "mic_gain", to=2.0).pack(side="left", fill="x", expand=True)
+
+    def _build_outputs(self):
+        card = self._card(1, 2, colspan=2, title="Sorties")
+        grid = ctk.CTkFrame(card, fg_color="transparent")
+        grid.pack(fill="x", padx=18)
+        grid.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(grid, text="Discord", font=self.f_small, text_color=MUTED,
+                     width=60, anchor="w").grid(row=0, column=0, sticky="w")
+        self.virt_cb = self._combo(grid)
+        self.virt_cb.grid(row=0, column=1, sticky="ew", pady=(0, 8))
+        ctk.CTkLabel(grid, text="Écoute", font=self.f_small, text_color=MUTED,
+                     width=60, anchor="w").grid(row=1, column=0, sticky="w")
+        self.mon_cb = self._combo(grid)
+        self.mon_cb.grid(row=1, column=1, sticky="ew")
+
+        btns = ctk.CTkFrame(card, fg_color="transparent")
+        btns.pack(fill="x", padx=18, pady=(12, 16))
+        ctk.CTkButton(btns, text="Démarrer", height=34, corner_radius=10, fg_color=ACCENT,
+                      hover_color=ACCENT_HOVER, font=self.f_body,
+                      command=self.start_audio).pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(btns, text="↻", width=40, height=34, corner_radius=10, fg_color=CARD_2,
+                      hover_color=BORDER, command=self.refresh_devices).pack(side="left", padx=(8, 0))
+        self.cable_hint = ctk.CTkButton(
+            card, text="Sortie virtuelle introuvable — installer VB-Cable", height=30,
+            corner_radius=10, fg_color="#3a2a10", hover_color="#4a3614", text_color=WARN,
+            font=self.f_small, command=lambda: webbrowser.open(VB_CABLE_URL))
 
     def _build_sounds(self):
-        top = ctk.CTkFrame(self, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(8, 0))
-        ctk.CTkLabel(top, text="Sons", font=ctk.CTkFont(size=16, weight="bold")).pack(side="left")
-        ctk.CTkButton(top, text="■ Stop", width=70, fg_color="#7a2a2a", hover_color="#963434",
-                      command=self.engine.stop_sounds).pack(side="right")
-        ctk.CTkButton(top, text="+ Ajouter un son", width=130,
-                      command=self.add_sound).pack(side="right", padx=6)
-        ctk.CTkLabel(self, text="Clic droit sur un son : renommer, raccourci, fichier, supprimer",
-                     text_color="gray", font=ctk.CTkFont(size=11)).pack(anchor="w", padx=16)
+        card = self._card(2, 0, colspan=3)
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=18, pady=(14, 6))
+        ctk.CTkLabel(top, text="SONS", font=self.f_label, text_color=MUTED).pack(side="left")
+        ctk.CTkLabel(top, text="  clic droit pour modifier", font=self.f_small,
+                     text_color="#5b6375").pack(side="left")
+        ctk.CTkButton(top, text="+ Ajouter", width=90, height=28, corner_radius=8,
+                      fg_color=CARD_2, hover_color=BORDER, font=self.f_small,
+                      command=self.add_sound).pack(side="right")
 
-        self.grid_frame = ctk.CTkScrollableFrame(self)
-        self.grid_frame.pack(fill="both", expand=True, padx=14, pady=(4, 14))
-        for c in range(3):
-            self.grid_frame.grid_columnconfigure(c, weight=1)
+        self.pads = ctk.CTkScrollableFrame(card, fg_color="transparent",
+                                           scrollbar_button_color=CARD_2)
+        self.pads.pack(fill="both", expand=True, padx=10, pady=(0, 12))
+        for c in range(4):
+            self.pads.grid_columnconfigure(c, weight=1, uniform="pad")
         self.render_sounds()
 
+    def _build_mix(self):
+        card = self._card(2, 3, title="Mix")
+        for label, key in (("Volume des sons", "sound_gain"), ("Volume d'écoute", "monitor_gain")):
+            ctk.CTkLabel(card, text=label, font=self.f_small, text_color=MUTED,
+                         anchor="w").pack(fill="x", padx=18, pady=(6, 2))
+            self._slider(card, key).pack(fill="x", padx=18, pady=(0, 8))
+
+        ctk.CTkButton(card, text="■  Stop tous les sons", height=44, corner_radius=12,
+                      fg_color="#2a1519", hover_color="#3a1c22", text_color=DANGER,
+                      border_width=1, border_color="#4a2229", font=self.f_body,
+                      command=self.engine.stop_sounds).pack(side="bottom", fill="x", padx=18, pady=(0, 16))
+
     def render_sounds(self):
-        for w in self.grid_frame.winfo_children():
+        for w in self.pads.winfo_children():
             w.destroy()
+        # Bento : le 1er son est une grande tuile 2×2, les autres remplissent autour.
+        occupied = set()
+        cols = 4
+
+        def place(r, c, rs, cs):
+            for i in range(rs):
+                for j in range(cs):
+                    occupied.add((r + i, c + j))
+
+        def next_free():
+            r = 0
+            while True:
+                for c in range(cols):
+                    if (r, c) not in occupied:
+                        return r, c
+                r += 1
+
         for i, s in enumerate(self.cfg["sounds"]):
-            label = s["name"] + (f"\n[{s['hotkey'].upper()}]" if s.get("hotkey") else "")
-            b = ctk.CTkButton(self.grid_frame, text=label, height=80,
-                              font=ctk.CTkFont(size=15, weight="bold"),
+            color, hover = PAD_COLORS[i % len(PAD_COLORS)]
+            hero = i == 0
+            missing = not s.get("file") or not os.path.exists(s["file"])
+            text = s["name"]
+            if s.get("hotkey"):
+                text += f"\n{s['hotkey'].upper()}"
+            if missing:
+                text += "\n+ choisir le fichier"
+            b = ctk.CTkButton(self.pads, text=text, corner_radius=16,
+                              height=176 if hero else 82,
+                              fg_color=color, hover_color=hover, text_color="#ffffff",
+                              font=self.f_hero if hero and not missing else self.f_pad,
                               command=lambda i=i: self.play(i))
-            b.grid(row=i // 3, column=i % 3, padx=6, pady=6, sticky="nsew")
+            if hero:
+                r, c = 0, 0
+                place(0, 0, 2, 2)
+                b.grid(row=0, column=0, rowspan=2, columnspan=2, padx=6, pady=6, sticky="nsew")
+            else:
+                r, c = next_free()
+                place(r, c, 1, 1)
+                b.grid(row=r, column=c, padx=6, pady=6, sticky="nsew")
             b.bind("<Button-3>", lambda e, i=i: self._sound_menu(e, i))
-            if s.get("file") and os.path.exists(s["file"]):
+            if not missing:
                 threading.Thread(target=self._safe_preload, args=(s["file"],), daemon=True).start()
+
+        # Tuile « + » pour ajouter un son
+        r, c = next_free()
+        ctk.CTkButton(self.pads, text="+", height=82, corner_radius=16, fg_color=CARD_2,
+                      hover_color=BORDER, border_width=1, border_color=BORDER,
+                      text_color=MUTED, font=self.f_hero,
+                      command=self.add_sound).grid(row=r, column=c, padx=6, pady=6, sticky="nsew")
 
     # ================================================================ audio
     def refresh_devices(self, autostart=False):
@@ -160,33 +290,35 @@ class App(ctk.CTk):
         self.mon_cb.set(mon)
 
         if ae.guess_virtual_output(outs) is None:
-            self.cable_hint.grid(row=4, column=0, columnspan=2, sticky="ew", padx=10, pady=(0, 8))
+            self.cable_hint.pack(fill="x", padx=18, pady=(0, 16))
         else:
-            self.cable_hint.grid_remove()
+            self.cable_hint.pack_forget()
 
         if autostart and virt:
             self.start_audio()
         elif autostart:
-            self._set_status("Choisis une sortie virtuelle puis « Démarrer »", error=True)
+            self._set_status("Choisis une sortie Discord", error=True)
 
     def start_audio(self):
-        mic = self.mic_cb.get()
-        virt = self.virt_cb.get()
-        mon = self.mon_cb.get()
+        mic, virt, mon = self.mic_cb.get(), self.virt_cb.get(), self.mon_cb.get()
         mic = None if mic == NONE_LABEL else mic
         virt = None if virt == NONE_LABEL else virt
         mon = None if mon == NONE_LABEL else mon
         if virt and mon and virt == mon:
-            self._set_status("L'écoute doit être différente de la sortie virtuelle.", error=True)
+            self._set_status("Écoute = sortie Discord ?", error=True)
             return
         try:
             self.engine.start(mic, virt, mon)
         except Exception as e:
-            self._set_status(str(e), error=True)
+            self._set_status("Erreur", error=True)
+            messagebox.showerror(APP_NAME, str(e))
             return
         self.cfg.update(mic_device=mic, virtual_device=virt, monitor_device=mon)
         self._save()
-        self._set_status("● En marche", error=False)
+        self._set_status("En marche", error=False)
+        target = virt.replace("Input", "Output").split(" (")[0] if virt else "?"
+        self.discord_hint.configure(
+            text=f"Dans Discord › Voix et vidéo › Périphérique d'entrée : « {target} »")
 
     def play(self, i):
         s = self.cfg["sounds"][i]
@@ -195,7 +327,7 @@ class App(ctk.CTk):
                 return
             s = self.cfg["sounds"][i]
         if not self.engine.running:
-            self._set_status("Audio arrêté : clique sur « Démarrer »", error=True)
+            self._set_status("Audio arrêté", error=True)
             return
         try:
             self.engine.play(s["file"])
@@ -208,8 +340,8 @@ class App(ctk.CTk):
         except Exception:
             pass
 
-    def _set_gain(self, key, attr, value):
-        setattr(self.engine, attr, float(value))
+    def _set_gain(self, key, value):
+        setattr(self.engine, key, float(value))
         self.cfg[key] = float(value)
         self._save_later()
 
@@ -221,6 +353,7 @@ class App(ctk.CTk):
     def _tick_meter(self):
         lvl = self.engine.mic_level * self.engine.mic_gain if self.engine.mic_enabled else 0
         self.meter.set(min(1.0, lvl))
+        self.meter.configure(progress_color=DANGER if lvl >= 0.98 else SUCCESS)
         self.after(60, self._tick_meter)
 
     # ================================================================ gestion des sons
@@ -242,6 +375,7 @@ class App(ctk.CTk):
             self.engine.forget(old)
         self.cfg["sounds"][i]["file"] = config.import_sound_file(path)
         self._save()
+        self._register_hotkeys()
         self.render_sounds()
         return True
 
@@ -251,13 +385,21 @@ class App(ctk.CTk):
             filetypes=[("Audio", "*.mp3 *.wav *.ogg *.flac"), ("Tous les fichiers", "*.*")])
 
     def _sound_menu(self, event, i):
-        m = tk.Menu(self, tearoff=0)
+        m = tk.Menu(self, tearoff=0, bg=CARD_2, fg=TEXT, activebackground=ACCENT,
+                    activeforeground="#ffffff", bd=0)
         m.add_command(label="Renommer", command=lambda: self._rename(i))
         m.add_command(label="Définir un raccourci", command=lambda: self._set_hotkey(i))
         m.add_command(label="Changer le fichier", command=lambda: self._choose_file_for(i))
+        if i > 0:
+            m.add_command(label="Mettre en grand", command=lambda: self._make_hero(i))
         m.add_separator()
         m.add_command(label="Supprimer", command=lambda: self._delete(i))
         m.tk_popup(event.x_root, event.y_root)
+
+    def _make_hero(self, i):
+        self.cfg["sounds"].insert(0, self.cfg["sounds"].pop(i))
+        self._save()
+        self.render_sounds()
 
     def _rename(self, i):
         d = ctk.CTkInputDialog(title="Renommer", text="Nouveau nom :")
@@ -333,11 +475,13 @@ class App(ctk.CTk):
     def _on_update_info(self, info, silent):
         self.update_btn.configure(state="normal", text="Vérifier les mises à jour")
         if not info.newer:
+            self.update_info.configure(text="à jour ✓", text_color=SUCCESS)
             if not silent:
                 messagebox.showinfo(APP_NAME, f"Tu as déjà la dernière version (v{__version__}).")
             return
-        self.update_btn.configure(text=f"⬆ Mettre à jour (v{info.version})", fg_color="#2a7a3a",
-                                  hover_color="#34963f", command=lambda: self._ask_update(info))
+        self.update_info.configure(text=f"v{info.version} dispo", text_color=WARN)
+        self.update_btn.configure(text=f"Installer la v{info.version}", fg_color=ACCENT,
+                                  hover_color=ACCENT_HOVER, command=lambda: self._ask_update(info))
         if not silent:
             self._ask_update(info)
 
@@ -356,11 +500,12 @@ class App(ctk.CTk):
     def _run_update(self, info):
         win = ctk.CTkToplevel(self)
         win.title("Mise à jour")
-        win.geometry("340x110")
+        win.geometry("360x120")
+        win.configure(fg_color=CARD)
         win.transient(self)
         win.grab_set()
-        ctk.CTkLabel(win, text=f"Téléchargement de la v{info.version}…").pack(pady=(16, 8))
-        bar = ctk.CTkProgressBar(win, width=280)
+        ctk.CTkLabel(win, text=f"Téléchargement de la v{info.version}…", font=self.f_body).pack(pady=(20, 10))
+        bar = ctk.CTkProgressBar(win, width=300, progress_color=ACCENT, fg_color=CARD_2)
         bar.set(0)
         bar.pack()
 
@@ -390,7 +535,9 @@ class App(ctk.CTk):
 
     # ================================================================ divers
     def _set_status(self, text, error=False):
-        self.status.configure(text=text, text_color="#ff6b6b" if error else "#5fd47a")
+        color = DANGER if error else SUCCESS
+        dot = "●" if not error else "!"
+        self.status.configure(text=f"  {dot}  {text}  ", text_color=color)
 
     def _save(self):
         try:
